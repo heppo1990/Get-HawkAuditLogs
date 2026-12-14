@@ -12,7 +12,7 @@ Param(
     [switch]$VerboseOutput
 )
 
-$ScriptVersion = '1.0.3'
+$ScriptVersion = '1.0.4'
 $GitHubRepository = 'heppo1990/Get-HawkAuditLogs'
 
 [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::CreateSpecificCulture('en-US')
@@ -726,6 +726,8 @@ Remove-Variable -Name Hawk -Scope Global -ErrorAction SilentlyContinue
 Write-Log "`n  Lade alle Anmelde-Logs aus Graph Beta API (einmalig)..." -Color White
 $Global:AllSignInLogs = @()
 $Global:SignInLogsByUser = @{}
+$SignInQuerySucceeded = $false
+$SignInQueryError = $null
 try {
     $SignInStartUtc = $StartDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture)
     $SignInFilter = "createdDateTime ge $SignInStartUtc"
@@ -738,12 +740,14 @@ try {
         }
         $Global:SignInLogsByUser[$LogUserPrincipalName].Add($SignInLog)
     }
-    Write-Log "  [ERFOLG] $($Global:AllSignInLogs.Count) Anmelde-Einträge geladen" -Color Green
+    $SignInQuerySucceeded = $true
+    Write-Host "  [ERFOLG] $($Global:AllSignInLogs.Count) Anmelde-Einträge aus Microsoft Graph geladen" -ForegroundColor Green
 }
 catch {
     $Global:AllSignInLogs = @()
     $Global:SignInLogsByUser = @{}
-    Write-Log "  [WARNUNG] Anmelde-Logs nicht verfügbar: $($_.Exception.Message)" -Color Yellow
+    $SignInQueryError = $_.Exception.Message
+    Write-Host "  [WARNUNG] Entra-Anmeldedaten nicht verfügbar; Postfachexporte laufen weiter. Graph-Fehler: $SignInQueryError" -ForegroundColor Yellow
 }
 
 # Benutzer abrufen
@@ -868,7 +872,12 @@ Aufrufstapel: $($_.ScriptStackTrace)
         $SuccessCount++
     }
     elseif ($HawkSuccess) {
-        Write-Host "  [$UserCounter/$($AllUsers.Count)] OK  $($User.UserPrincipalName) (keine Anmelde-Logs)" -ForegroundColor Green
+        if ($SignInQuerySucceeded) {
+            Write-Host "  [$UserCounter/$($AllUsers.Count)] OK  $($User.UserPrincipalName) (keine Anmelde-Logs gefunden)" -ForegroundColor Green
+        }
+        else {
+            Write-Host "  [$UserCounter/$($AllUsers.Count)] OK  $($User.UserPrincipalName) (Anmelde-Logs nicht verfügbar)" -ForegroundColor Yellow
+        }
         $SuccessCount++
     }
     elseif (-not $HawkSuccess -and $SignInSuccess) {
@@ -947,13 +956,49 @@ catch { Write-Log "  [FEHLER] Bereinigung: $($_.Exception.Message)" -Color Red }
 $NoDataCount = $AllUsers.Count - $SuccessCount - $SuccessWithSignInOnly - $NoMailboxCount - $ErrorCount - $SkippedCount
 if ($NoDataCount -lt 0) { $NoDataCount = 0 }  # Kann durch Überschneidungen (kein Postfach + SignIn) negativ werden
 
+if (-not $SignInQuerySucceeded) {
+    $SignInStatusText = 'Nicht verfügbar – Graph-Abfrage fehlgeschlagen'
+    if ($ErrorCount -gt 0) {
+        $OverallStatusText = 'Teilweise abgeschlossen: Entra-Anmeldedaten nicht verfügbar; zusätzliche Fehler aufgetreten'
+        $OverallStatusColor = '#c0392b'
+    }
+    else {
+        $OverallStatusText = 'Teilweise abgeschlossen: Entra-Anmeldedaten nicht verfügbar'
+        $OverallStatusColor = '#d68910'
+    }
+}
+elseif ($Global:AllSignInLogs.Count -eq 0) {
+    $SignInStatusText = '0 Anmeldungen im Abfragezeitraum gefunden'
+    if ($ErrorCount -gt 0) {
+        $OverallStatusText = 'Mit Fehlern abgeschlossen'
+        $OverallStatusColor = '#c0392b'
+    }
+    else {
+        $OverallStatusText = 'Erfolgreich abgeschlossen: 0 Anmeldungen gefunden'
+        $OverallStatusColor = '#27ae60'
+    }
+}
+else {
+    $SignInStatusText = "$($Global:AllSignInLogs.Count) Anmeldungen aus Microsoft Graph geladen"
+    if ($ErrorCount -gt 0) {
+        $OverallStatusText = 'Mit Fehlern abgeschlossen'
+        $OverallStatusColor = '#c0392b'
+    }
+    else {
+        $OverallStatusText = 'Erfolgreich abgeschlossen'
+        $OverallStatusColor = '#27ae60'
+    }
+}
+
 Write-Host "`n========================================" -ForegroundColor Cyan
 Write-Host "ZUSAMMENFASSUNG" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor Cyan
+Write-Host "`n  Gesamtstatus : $OverallStatusText" -ForegroundColor $(if ($OverallStatusColor -eq '#c0392b') { 'Red' } elseif ($OverallStatusColor -eq '#d68910') { 'Yellow' } else { 'Green' })
+Write-Host "  Entra-Anmeldedaten : $SignInStatusText" -ForegroundColor $(if (-not $SignInQuerySucceeded) { 'Yellow' } elseif ($Global:AllSignInLogs.Count -eq 0) { 'Gray' } else { 'Green' })
 Write-Host "`n  Zeitraum : $($StartDate.ToString('dd.MM.yyyy')) - $($EndDate.ToString('dd.MM.yyyy')) ($DaysToLookBack Tage)" -ForegroundColor Gray
 Write-Host "  Laufzeit : $($CollectionDuration.Hours)h $($CollectionDuration.Minutes)m $($CollectionDuration.Seconds)s" -ForegroundColor Gray
 Write-Host "`n  Benutzer gesamt              : $($AllUsers.Count)" -ForegroundColor White
-Write-Host "  Postfach-Logs + Anmelde-Logs : $SuccessCount" -ForegroundColor $(if ($SuccessCount -gt 0) { "Green" } else { "White" })
+Write-Host "  Postfach-/Hawk-Export erfolgreich : $SuccessCount" -ForegroundColor $(if ($SuccessCount -gt 0) { "Green" } else { "White" })
 Write-Host "  Nur Anmelde-Logs (kein Postfach vorhanden) : $SuccessWithSignInOnly" -ForegroundColor $(if ($SuccessWithSignInOnly -gt 0) { "Cyan" } else { "White" })
 Write-Host "  Kein Postfach, keine Anmelde-Logs : $NoMailboxCount" -ForegroundColor DarkGray
 Write-Host "  Keine Daten                  : $NoDataCount" -ForegroundColor DarkGray
@@ -985,8 +1030,8 @@ if ($MailSettings.SendMail -eq $true) {
         Write-Host "  [WARNUNG] Kein SMTP-Host konfiguriert - kein Mailversand" -ForegroundColor Yellow
     }
     else {
-        $StatusColor   = if ($ErrorCount -gt 0) { '#c0392b' } else { '#27ae60' }
-        $StatusText    = if ($ErrorCount -gt 0) { "Mit Fehlern abgeschlossen" } else { "Erfolgreich abgeschlossen" }
+        $StatusColor   = $OverallStatusColor
+        $StatusText    = $OverallStatusText
 
         $HtmlBody = @"
 <!DOCTYPE html>
@@ -1051,6 +1096,10 @@ if ($MailSettings.SendMail -eq $true) {
     <!-- DETAILS -->
     <tr><td style="padding:16px 30px 24px;">
       <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+        <tr>
+          <td style="padding:9px 12px;border-bottom:1px solid #eee;color:#888;width:180px;font-size:13px;">Entra-Anmeldedaten</td>
+          <td style="padding:9px 12px;border-bottom:1px solid #eee;font-weight:500;font-size:13px;">$SignInStatusText</td>
+        </tr>
         <tr>
           <td style="padding:9px 12px;border-bottom:1px solid #eee;color:#888;width:180px;font-size:13px;">Erfassungszeitraum</td>
           <td style="padding:9px 12px;border-bottom:1px solid #eee;font-weight:500;font-size:13px;">$($StartDate.ToString('dd.MM.yyyy')) – $($EndDate.ToString('dd.MM.yyyy')) ($DaysToLookBack Tage)</td>

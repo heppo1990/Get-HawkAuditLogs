@@ -35,6 +35,8 @@ Die Aufbewahrungsfrist und der Ausgabe-Basisordner sind im Skript festgelegt und
 
 Die Graph-Abfrage begrenzt Anmeldeereignisse auf den eingestellten Zeitraum und gruppiert sie nach Benutzer, damit nicht für jeden Benutzer erneut alle Ereignisse durchsucht werden. Bei der Bereinigung werden Dateien mit dem Suffix `*_logs.csv` nur innerhalb der `Hawk_*`-Ordner entfernt. Wird dadurch ein älterer Ordner leer, wird auch dieser gelöscht. Der Ordner des aktuellen Laufs bleibt erhalten; gleichnamige Dateien außerhalb der Hawk-Ordner werden nicht entfernt.
 
+Die Zusammenfassung unterscheidet zwischen einer erfolgreichen Abfrage ohne Treffer (`0 Anmeldungen gefunden`) und einer fehlgeschlagenen Graph-Abfrage (`Teilweise abgeschlossen: Entra-Anmeldedaten nicht verfügbar`). Bei einem Graph-Fehler läuft der Postfachexport weiter; der Fehler wird in Konsole und optionaler E-Mail angezeigt.
+
 Erwartete Fälle ohne Exchange-Postfach werden als solche gezählt und nicht in Fehlerprotokolle geschrieben. Bei echten Fehlern liegen `ErrorLog.txt` und `ErrorDetails.txt` zusammen im erkannten Hawk-Laufordner; falls dieser noch nicht existiert, im Basisordner `C:\Skripte\AuditLogs`.
 
 ## E-Mail-Zusammenfassung
